@@ -41,6 +41,8 @@ from arvre.state import ArvreState
 from arvre.themes import THEME_ORDER, THEMES, Theme
 
 
+STYLE_ORDER = ["compact", "flow", "flow-sm"]
+
 LAUNCH_TARGET_PHRASES = {
     "here": "in this terminal",
     "window": "in a new tmux window",
@@ -138,7 +140,7 @@ class ArvreApp(App):
         Binding("r", "reload", "Reload"),
         Binding("a", "toggle_window", "24h / all"),
         Binding("p", "toggle_scope", "this dir / all"),
-        Binding("v", "toggle_style", "compact / flow"),
+        Binding("v", "toggle_style", "style"),
         Binding("t", "toggle_theme", "theme"),
         Binding("f", "fork_selected", "fork"),
         Binding("n", "new_selected", "new"),
@@ -316,7 +318,7 @@ class ArvreApp(App):
         self.refresh_rows()
 
     def action_toggle_style(self) -> None:
-        self.style_name = "flow" if self.style_name == "compact" else "compact"
+        self.style_name = STYLE_ORDER[(STYLE_ORDER.index(self.style_name) + 1) % len(STYLE_ORDER)]
         self.refresh_rows()
 
     def action_toggle_theme(self) -> None:

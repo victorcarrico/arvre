@@ -32,9 +32,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--style",
-        choices=["compact", "flow"],
+        choices=["compact", "flow", "flow-sm"],
         default="flow",
-        help="tree style to start with (default: flow)",
+        help="tree style to start with: compact, flow, or flow-sm, a narrower top-down flowchart (default: flow)",
     )
     parser.add_argument(
         "--theme",

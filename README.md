@@ -35,6 +35,7 @@ arvre                      # last 24h, every project, as a flowchart
 arvre --this-dir           # only sessions from the current directory
 arvre --all-time           # every session, not only the last 24 hours
 arvre --style compact      # start with the compact tree instead
+arvre --style flow-sm      # start with a narrower, top-down flowchart instead
 arvre --theme ocean        # start with a colour theme
 arvre --show-archived      # start with archived sessions visible too
 arvre --claude-dir ~/.claudeultra  # read sessions from another Claude config directory
@@ -48,7 +49,7 @@ Run `arvre --help` for all options.
 
 | Key | Action |
 | --- | --- |
-| `↑` / `↓` (`k` / `j`) | Move. In compact style, through the tree. In flowchart style, to the next session at the same depth. |
+| `↑` / `↓` (`k` / `j`) | Move. In compact style and flow-sm, through the tree. In the flow (left-to-right) flowchart, to the next session at the same depth. |
 | `←` / `→` (`h` / `l`) | Go to the parent / first child |
 | `Enter` | Open the action menu for the selected session (or click it twice) |
 | `f` | Fork the selected session |
@@ -57,7 +58,7 @@ Run `arvre --help` for all options.
 | `z` | Toggle whether archived sessions are shown |
 | `a` | Toggle last 24 hours / all time |
 | `p` | Toggle this directory / all projects |
-| `v` | Toggle compact / flowchart style |
+| `v` | Cycle style: `compact`, `flow`, `flow-sm` (a narrower, top-down flowchart: each fork indented under its parent, which suits tall, narrow screens or deep fork chains) |
 | `t` | Cycle colour themes (`classic`, `ocean`, `forest`, `sunset`) |
 | `o` | Inside tmux: cycle where sessions open (this terminal, a new tmux window, a new tmux pane); remembered between runs |
 | `r` | Reload |

@@ -13,7 +13,7 @@ from textual.message import Message
 from textual.strip import Strip
 from textual.widget import Widget
 
-from arvre.flowchart import BOX_H, BOX_W, FlowLayout, flow_layout, flow_row
+from arvre.flowchart import BOX_H, BOX_W, FlowLayout, flow_layout, flow_row, vertical_flow_layout
 from arvre.layout import Row, row_label, row_segments
 from arvre.scanner import Session
 from arvre.themes import THEMES, Theme
@@ -68,6 +68,9 @@ class GraphView(Widget, can_focus=True):
 
         if style_name == "flow":
             self._flow = flow_layout(rows)
+            width, height = self._flow.width, self._flow.height
+        elif style_name == "flow-sm":
+            self._flow = vertical_flow_layout(rows)
             width, height = self._flow.width, self._flow.height
         else:
             self._flow = None
@@ -149,13 +152,14 @@ class GraphView(Widget, can_focus=True):
     # --- keyboard -----------------------------------------------------------
 
     def action_move(self, step: int) -> None:
-        if self._flow:
+        if self._flow and not self._flow.vertical:
             self._move_same_level(step)
         else:
             self._select(self._index + step)
 
     def _move_same_level(self, step: int) -> None:
-        """Flowchart: up/down step through sessions in the same column (same depth)."""
+        """Left-to-right flowchart: up/down step through sessions in the same column (same depth).
+        (flow-sm's boxes are already in tree order, so there up/down just step through them.)"""
         depth = self.rows[self._index].depth
         level = [i for i, row in enumerate(self.rows) if row.depth == depth]
         level.sort(key=lambda i: self._flow.boxes[self.rows[i].session.id].y)

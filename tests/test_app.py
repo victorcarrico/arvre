@@ -66,17 +66,19 @@ async def test_keyboard_jump_to_parent_and_child(projects_root):
 
 
 @pytest.mark.asyncio
-async def test_style_toggle_switches_to_flowchart(projects_root):
+async def test_style_toggle_cycles_compact_flow_flow_sm(projects_root):
     app = make_app(projects_root)
     async with app.run_test() as pilot:
         await pilot.pause()
-        await pilot.press("v")
-        await pilot.pause()
         graph = app.query_one(GraphView)
-        assert graph.style_name == "flow"
-        drawn = graph.plain_text()
-        assert "Auth refactor" in drawn
-        assert "┐" in drawn or "└" in drawn
+        for expected in ["flow", "flow-sm", "compact"]:
+            await pilot.press("v")
+            await pilot.pause()
+            assert graph.style_name == expected
+            drawn = graph.plain_text()
+            assert "Auth refactor" in drawn
+            if expected != "compact":
+                assert "┐" in drawn or "└" in drawn
 
 
 @pytest.mark.asyncio
@@ -154,6 +156,38 @@ async def test_click_on_flowchart_box_selects_it(projects_root):
         graph = app.query_one(GraphView)
         box = graph._flow.boxes[FORK]
         await pilot.click(GraphView, offset=(box.x + 3, box.y + 1))
+        await pilot.pause()
+        assert graph.selected_id == FORK
+
+
+@pytest.mark.asyncio
+async def test_flow_sm_is_narrower_and_up_down_steps_through_boxes_in_order(projects_root):
+    app = make_app(projects_root, style="flow-sm")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        graph = app.query_one(GraphView)
+        assert graph._flow.vertical
+        root, fork = graph._flow.boxes[ROOT], graph._flow.boxes[FORK]
+        assert fork.y > root.y and fork.x > root.x  # below and indented, not beside
+
+        graph.select_id(ROOT)
+        await pilot.press("down")
+        await pilot.pause()
+        assert graph.selected_id == FORK  # the child below it, unlike the left-to-right flowchart
+        await pilot.press("up")
+        await pilot.pause()
+        assert graph.selected_id == ROOT
+
+
+@pytest.mark.asyncio
+async def test_click_on_flow_sm_box_selects_it(projects_root):
+    app = make_app(projects_root, style="flow-sm")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        graph = app.query_one(GraphView)
+        graph.select_id(ROOT)
+        box = graph._flow.boxes[FORK]
+        await pilot.click(GraphView, offset=(box.x + 2, box.y + 1))
         await pilot.pause()
         assert graph.selected_id == FORK
 
@@ -345,7 +379,7 @@ def write_many(root, count):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("style", ["compact", "flow"])
+@pytest.mark.parametrize("style", ["compact", "flow", "flow-sm"])
 async def test_navigating_down_scrolls_the_view(projects_root, style):
     write_many(projects_root, 150)
     app = ArvreApp(
@@ -360,7 +394,7 @@ async def test_navigating_down_scrolls_the_view(projects_root, style):
             await pilot.press("down")
         await pilot.pause()
         assert container.scroll_y > 0
-        if style == "flow":
+        if style in ("flow", "flow-sm"):
             box = graph._flow.boxes[graph.selected_id]
             top, bottom = box.y, box.y + 4
         else:
