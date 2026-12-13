@@ -52,6 +52,7 @@ Run `arvre --help` for all options.
 | `↑` / `↓` (`k` / `j`) | Move. In compact style and flow-sm, through the tree. In the flow (left-to-right) flowchart, to the next session at the same depth. |
 | `←` / `→` (`h` / `l`) | Go to the parent / first child |
 | `Enter` | Open the action menu for the selected session (or click it twice) |
+| `/` | Search: filter the graph as you type (see [Search](#search)) |
 | `f` | Fork the selected session |
 | `n` | Start a new session in the selected session's directory |
 | `x` | Archive / unarchive the selected session (hides it from the graph; never touches the session file itself) |
@@ -62,12 +63,23 @@ Run `arvre --help` for all options.
 | `t` | Cycle colour themes (`classic`, `ocean`, `forest`, `sunset`) |
 | `o` | Inside tmux: cycle where sessions open (this terminal, a new tmux window, a new tmux pane); remembered between runs |
 | `r` | Reload |
-| `q` / `Esc` | Quit |
+| `q` / `Esc` | Quit (with a search open, `Esc` clears the search first) |
 
 The action menu offers the same actions as the keys above, plus:
 
 - **Open in this terminal**: runs `claude --resume <id>` in the session's directory, and returns to arvre when Claude exits.
 - **Copy command**: copies `cd '<dir>' && claude --resume <id>` to the clipboard, for pasting into another terminal.
+
+### Search
+
+Press `/` and type: the graph narrows to the sessions that match, plus the rest of each match's family tree. Every word you type has to be found in a session, in either of two places:
+
+- its **title, folder or branch**, loosely. A word matches as a fragment (`efac` finds "Auth refactor") or as an abbreviation built from the starts of words (`authref`, `ar`).
+- its **messages**: what you typed and what Claude replied, matched as written (ignoring case). Tool calls, tool output and thinking are not searched.
+
+A fork starts as a copy of its parent's messages, so text from before the fork is found in both.
+
+`Enter` leaves the search box with the filter still on, so the other keys work on what's left. `Esc` clears the search. The search only looks inside the other filters (`a`, `p`, `z`); the search bar says how many more sessions match outside them.
 
 ### Running sessions
 
@@ -90,6 +102,8 @@ Session data is read from `~/.claude/projects` by default. To use another Claude
 ## Performance
 
 A cold start parses every session file once; a warm start (most runs) skips any file whose size and modified time haven't changed since the last scan, via a cache at `~/.cache/arvre/` (override with `$XDG_CACHE_HOME`, or skip it entirely with `--no-cache`). On a 300-session / 650 MB corpus this took a cold scan from ~3s to a warm one of ~30ms. If a scan is slow, arvre prints an animated `building your arvre...` to the terminal instead of a blank screen.
+
+The same scan keeps each session's message text for search in a second file there. That text is a small fraction of the session files, since most of their bulk is tool output, and it is only read the first time you search, so it doesn't slow startup. The first run after upgrading to a version with search rescans everything once to build it.
 
 The cache is purely disposable: deleting `~/.cache/arvre/` just costs one slow rescan, never any data loss.
 
