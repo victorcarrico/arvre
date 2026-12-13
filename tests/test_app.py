@@ -1,5 +1,5 @@
 import pytest
-from textual.widgets import OptionList, Static
+from textual.widgets import Input, Label, OptionList, Static
 
 from arvre.app import ActionModal, ArvreApp
 from arvre.graph_view import GraphView
@@ -587,3 +587,156 @@ async def test_o_choice_is_saved_and_used_next_time(projects_root):
     assert explicit.launch_target == "pane"
     outside = make_app(projects_root, in_tmux=False, state=saved)
     assert outside.launch_target == "here"
+
+
+TOKEN_FORK = "aaaaaaaa-0000-0000-0000-000000000007"
+
+
+def write_token_fork(root):
+    """A second fork of ROOT, and the only session whose messages mention a token."""
+    asked = {"message": {"role": "user", "content": "please fix the Token Refresh bug"}}
+    write_session(
+        root,
+        TOKEN_FORK,
+        [message("u1", 3.2), message("u2", 3.1, kind="assistant"), message("s1", 0.5, **asked)],
+    )
+
+
+def search_count(app):
+    return str(app.query_one("#search-count", Label).content)
+
+
+def detail_text(app):
+    return app.query_one("#detail", Static).content.plain
+
+
+@pytest.mark.asyncio
+async def test_search_filters_by_title_and_keeps_the_matchs_whole_family(projects_root):
+    app = make_app(projects_root, window_24h=False)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert set(graph_ids(app)) == {ROOT, FORK, OTHER}
+        assert not app.query_one("#searchbar").display
+
+        await pilot.press("/", *"authref")  # an abbreviation of ROOT's title, "Auth refactor"
+        await pilot.pause()
+        assert app.query_one("#searchbar").display
+        # Only ROOT matches; FORK comes along as its family, OTHER is filtered out.
+        assert graph_ids(app) == [ROOT, FORK]
+        assert search_count(app) == "1 found"
+
+
+@pytest.mark.asyncio
+async def test_search_finds_message_text_and_selects_the_session_that_has_it(projects_root):
+    write_token_fork(projects_root)
+    app = make_app(projects_root)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        graph = app.query_one(GraphView)
+        graph.select_id(ROOT)
+
+        await pilot.press("/", *"token")
+        await pilot.pause()
+        assert set(graph_ids(app)) == {ROOT, FORK, TOKEN_FORK}
+        assert graph.selected_id == TOKEN_FORK  # not ROOT, which is only shown as its parent
+        # The excerpt starts a little before the word, so the two inherited "hi" messages lead it.
+        assert "match: hi hi please fix the Token Refresh bug" in detail_text(app)
+
+        graph.select_id(ROOT)
+        await pilot.pause()
+        assert "match:" not in detail_text(app)
+
+
+@pytest.mark.asyncio
+async def test_typing_in_the_search_box_does_not_trigger_the_apps_keys(projects_root):
+    app = make_app(projects_root)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("/", "q", "a", "v")
+        await pilot.pause()
+        assert app.is_running
+        assert app.window_24h is True and app.style_name == "compact"
+        assert app.query_one("#search", Input).value == "qav"
+
+
+@pytest.mark.asyncio
+async def test_enter_keeps_the_search_and_esc_clears_it_before_esc_quits(projects_root):
+    app = make_app(projects_root, window_24h=False)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        graph = app.query_one(GraphView)
+        await pilot.press("/", *"auth", "enter")
+        await pilot.pause()
+        assert app.focused is graph
+        assert graph_ids(app) == [ROOT, FORK]
+
+        await pilot.press("v")  # the keys act on the graph again, with the filter still on
+        await pilot.pause()
+        assert app.style_name == "flow"
+        assert graph_ids(app) == [ROOT, FORK]
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.is_running
+        assert not app.query_one("#searchbar").display
+        assert set(graph_ids(app)) == {ROOT, FORK, OTHER}
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not app.is_running
+
+
+@pytest.mark.asyncio
+async def test_enter_on_an_empty_search_closes_it(projects_root):
+    app = make_app(projects_root)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("/", "enter")
+        await pilot.pause()
+        assert not app.query_one("#searchbar").display
+        assert app.focused is app.query_one(GraphView)
+
+
+@pytest.mark.asyncio
+async def test_search_counts_matches_hidden_by_the_other_filters(projects_root):
+    app = make_app(projects_root)  # last 24h only, so OTHER (30h old, named "aaaaaaaa") is filtered out
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("/", *"aaaa")
+        await pilot.pause()
+        assert graph_ids(app) == []
+        assert search_count(app) == "0 found · 1 more outside the filters"
+        assert "1 session does outside them" in detail_text(app)
+
+        await pilot.press("enter", "a")  # leave the box, then widen to all time
+        await pilot.pause()
+        assert graph_ids(app) == [OTHER]
+        assert search_count(app) == "1 found"
+
+
+@pytest.mark.asyncio
+async def test_search_that_matches_nothing_says_so(projects_root):
+    app = make_app(projects_root, window_24h=False)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("/", *"zzzz")
+        await pilot.pause()
+        assert graph_ids(app) == []
+        assert search_count(app) == "0 found"
+        assert "No sessions match the search" in detail_text(app)
+
+
+@pytest.mark.asyncio
+async def test_search_sees_a_session_changed_while_the_app_is_open(projects_root):
+    app = make_app(projects_root)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("/", *"token", "enter")
+        await pilot.pause()
+        assert graph_ids(app) == []
+
+        write_token_fork(projects_root)
+        await pilot.press("r")
+        await pilot.pause()
+        assert app.query_one(GraphView).selected_id is not None
+        assert search_count(app) == "1 found"

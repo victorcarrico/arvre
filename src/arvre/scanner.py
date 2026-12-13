@@ -80,7 +80,7 @@ def display_name(records: list[dict], session_id: str, sidecar_title: str = "") 
     return session_id[:8]
 
 
-def parse_session(path: Path, sidecar_title: str = "") -> Session | None:
+def read_records(path: Path) -> list[dict]:
     records: list[dict] = []
     with path.open(encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -88,19 +88,57 @@ def parse_session(path: Path, sidecar_title: str = "") -> Session | None:
                 records.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
+    return records
 
-    messages = [
+
+def conversation(records: list[dict]) -> list[dict]:
+    return [
         r
         for r in records
         if r.get("type") in MESSAGE_TYPES and not r.get("isSidechain") and r.get("timestamp")
     ]
+
+
+def message_text(messages: list[dict]) -> str:
+    """What was typed and what Claude replied, for search. Tool calls, tool
+    output and thinking are left out: they are nearly all of a session file's
+    bulk and not what you'd search for. So are the records Claude Code inserts
+    itself (isMeta)."""
+    parts: list[str] = []
+    for record in messages:
+        if record.get("isMeta"):
+            continue
+        content = (record.get("message") or {}).get("content")
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):
+            parts.extend(
+                block["text"]
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+            )
+    return "\n".join(parts)
+
+
+def session_text(path: Path) -> str:
+    """Only the searchable text, for a session whose cached text is missing or stale."""
+    try:
+        return message_text(conversation(read_records(path)))
+    except OSError:
+        return ""
+
+
+def parse_session(path: Path, sidecar_title: str = "") -> tuple[Session | None, str]:
+    """The session and its searchable text; (None, "") if it has no messages."""
+    records = read_records(path)
+    messages = conversation(records)
     if not messages:
-        return None
+        return None, ""
 
     stamps = [parse_ts(r["timestamp"]) for r in messages]
     stat = path.stat()
     session_id = path.stem
-    return Session(
+    session = Session(
         id=session_id,
         path=path,
         cwd=next((r["cwd"] for r in records if r.get("cwd")), ""),
@@ -111,6 +149,7 @@ def parse_session(path: Path, sidecar_title: str = "") -> Session | None:
         created=getattr(stat, "st_birthtime", stat.st_ctime),
         uuids=frozenset(r["uuid"][:UUID_PREFIX_LEN] for r in messages if r.get("uuid")),
     )
+    return session, message_text(messages)
 
 
 def discover(root: Path = DEFAULT_ROOT, cache: "ScanCache | None" = None) -> dict[str, Session]:
@@ -136,10 +175,10 @@ def discover(root: Path = DEFAULT_ROOT, cache: "ScanCache | None" = None) -> dic
         session = cache.lookup(path_str, stat.st_mtime_ns, stat.st_size, title_mtime_ns)
         if session is MISS:
             try:
-                session = parse_session(path, sidecar_title=title)
+                session, text = parse_session(path, sidecar_title=title)
             except OSError:
-                session = None
-            cache.store(path_str, stat.st_mtime_ns, stat.st_size, title_mtime_ns, session)
+                session, text = None, ""
+            cache.store(path_str, stat.st_mtime_ns, stat.st_size, title_mtime_ns, session, text)
         if session:
             sessions[session.id] = session
     return sessions

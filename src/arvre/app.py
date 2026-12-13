@@ -15,9 +15,9 @@ from pathlib import Path
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import ScrollableContainer, Vertical
+from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Label, OptionList, Static
+from textual.widgets import Input, Label, OptionList, Static
 from textual.widgets.option_list import Option
 
 from arvre.cache import ScanCache
@@ -37,6 +37,7 @@ from arvre.graph_view import GraphView
 from arvre.layout import build_rows, tree_members, visible_ids
 from arvre.running import RunningSession, running_sessions, switch_to_pane_argv
 from arvre.scanner import DEFAULT_ROOT, Session, discover
+from arvre.search import Haystack, excerpt, haystack_for, matching_ids, query_words
 from arvre.state import ArvreState
 from arvre.themes import THEME_ORDER, THEMES, Theme
 
@@ -130,13 +131,19 @@ class ArvreApp(App):
     #scroll { height: 1fr; }
     #detail { height: auto; max-height: 8; padding: 0 1; border-top: solid $accent; }
     #status { height: 1; padding: 0 1; }
+    #searchbar { display: none; height: 1; padding: 0 1; }
+    #search-prompt { width: 2; text-style: bold; }
+    #search { width: 1fr; }
+    #search-count { width: auto; padding-left: 2; color: $text-muted; }
     ActionModal { align: center middle; }
     #modal { width: 70; height: auto; border: thick $accent; background: $surface; padding: 1 2; }
     #modal-actions { height: auto; margin: 1 0; }
     #modal-meta, #modal-command { color: $text-muted; }
     """
     BINDINGS = [
-        Binding("q,escape", "quit", "Quit"),
+        Binding("q", "quit", "Quit"),
+        Binding("escape", "back", "Quit"),
+        Binding("/", "search", "search"),
         Binding("r", "reload", "Reload"),
         Binding("a", "toggle_window", "24h / all"),
         Binding("p", "toggle_scope", "this dir / all"),
@@ -192,6 +199,9 @@ class ArvreApp(App):
         self.sessions: dict[str, Session] = {}
         self._cache = cache if cache is not None else ScanCache()
         self._initial_sessions = sessions
+        self.search_query = ""
+        self._matched: set[str] = set()  # every session the search finds, whatever the other filters show
+        self._haystacks: dict[str, Haystack] | None = None  # built on the first search after each scan
 
     @property
     def palette(self) -> Theme:
@@ -200,6 +210,10 @@ class ArvreApp(App):
     def compose(self) -> ComposeResult:
         with ScrollableContainer(id="scroll"):
             yield GraphView(id="graph")
+        with Horizontal(id="searchbar"):
+            yield Label("/", id="search-prompt")
+            yield Input(placeholder="title, folder, branch or message text", id="search", compact=True)
+            yield Label(id="search-count")
         yield Static(id="detail")
         yield Static(id="status")
 
@@ -225,18 +239,35 @@ class ArvreApp(App):
     def load(self) -> None:
         self.sessions = discover(self.root, self._cache)
         link_forks(self.sessions)
+        self._haystacks = None
         self.refresh_rows()
 
     def refresh_rows(self) -> None:
         now = datetime.now(timezone.utc)
         visible = visible_ids(self.sessions, now, self.window_24h, self.all_projects, self.cwd)
+        searching = bool(query_words(self.search_query))
+        self._matched = matching_ids(self.search_query, self.haystacks()) if searching else set()
+        if searching:
+            visible &= self._matched
+        # As with the other filters, one match brings its whole family tree along.
         members = tree_members(self.sessions, visible)
         archived_ids = self.state.archived_ids()
         shown = members if self.show_archived else members - archived_ids
         rows = build_rows(self.sessions, shown, frozenset(archived_ids), frozenset(self.running))
         self.query_one(GraphView).set_data(self.sessions, rows, now, self.style_name, self.palette)
         hidden = 0 if self.show_archived else len(members & archived_ids)
+        self.query_one("#search-count", Label).update(self.search_count(shown) if searching else "")
         self.update_status(len(visible), hidden)
+
+    def haystacks(self) -> dict[str, Haystack]:
+        if self._haystacks is None:
+            self._haystacks = {sid: haystack_for(s, self._cache.text_of(s)) for sid, s in self.sessions.items()}
+        return self._haystacks
+
+    def search_count(self, shown: set[str]) -> str:
+        found = len(self._matched & shown)
+        elsewhere = len(self._matched - shown)
+        return f"{found} found" + (f" · {elsewhere} more outside the filters" if elsewhere else "")
 
     def update_status(self, count: int, hidden_archived: int) -> None:
         accent = self.palette.accent
@@ -244,6 +275,7 @@ class ArvreApp(App):
         window = "24h" if self.window_24h else "all time"
         line = Text()
         for key, label in [
+            ("/", "search"),
             ("a", window),
             ("p", scope),
             ("v", self.style_name),
@@ -269,7 +301,7 @@ class ArvreApp(App):
     def update_detail(self, sid: str | None) -> None:
         detail = self.query_one("#detail", Static)
         if sid is None:
-            detail.update(Text("No sessions match the filters. Press a / p / z to widen them."))
+            detail.update(Text(self.nothing_shown_message()))
             return
         theme = self.palette
         s = self.sessions[sid]
@@ -289,7 +321,61 @@ class ArvreApp(App):
         text.append(parent)
         text.append("\nchildren: ", style=theme.style("meta"))
         text.append(children)
+        found = excerpt(self._cache.text_of(s), self.search_query) if sid in self._matched else ""
+        if found:
+            text.append("\nmatch: ", style=theme.style("meta"))
+            text.append(found)
         detail.update(text)
+
+    def nothing_shown_message(self) -> str:
+        if not query_words(self.search_query):
+            return "No sessions match the filters. Press a / p / z to widen them."
+        if not self._matched:
+            return "No sessions match the search. Press Esc to clear it."
+        count = len(self._matched)
+        return (
+            f"Nothing matches the search within the filters, but {count} "
+            f"{'session does' if count == 1 else 'sessions do'} outside them. "
+            "Press Enter to leave the search box, then a / p / z to widen the filters."
+        )
+
+    # --- search -------------------------------------------------------------
+
+    def action_search(self) -> None:
+        self.query_one("#searchbar").display = True
+        self.query_one("#search", Input).focus()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self.search_query = event.value
+        self.refresh_rows()
+        graph = self.query_one(GraphView)
+        if graph.selected_id not in self._matched:
+            # The selection is only a relative of a match (or nothing matched): point at a real one.
+            first = next((row.session.id for row in graph.rows if row.session.id in self._matched), None)
+            if first is not None:
+                graph.select_id(first)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if query_words(self.search_query):
+            self.query_one(GraphView).focus()  # the filter stays; the keys work on the graph again
+        else:
+            self.close_search()
+
+    def close_search(self) -> None:
+        search = self.query_one("#search", Input)
+        with search.prevent(Input.Changed):
+            search.value = ""
+        self.query_one("#searchbar").display = False
+        self.query_one(GraphView).focus()
+        self.search_query = ""
+        self.refresh_rows()
+
+    def action_back(self) -> None:
+        """Esc backs out of a search first, and quits only when there is none."""
+        if self.query_one("#searchbar").display:
+            self.close_search()
+        else:
+            self.exit()
 
     # --- events -------------------------------------------------------------
 
